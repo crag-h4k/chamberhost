@@ -1,11 +1,11 @@
 """Operator-only integrations. No Docker socket or backup password enters a web container."""
 import json
 import os
-from pathlib import Path
 import re
 import subprocess
+from pathlib import Path
 
-from provision import ROOT, write
+from .provision import write
 
 RESTIC = "restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de6fd11b568fece3c9a4d510"
 
@@ -13,7 +13,7 @@ RESTIC = "restic/restic:0.19.1@sha256:136600b6ff6843d61d355f7f71f460a166429f35de
 def web(run, user, operation):
     # Authenticate inside the intended service, never against an unverified host port.
     result = run("exec", "-T", "web-" + user, "node", "--input-type=module", "-", operation,
-                 input=(ROOT / "web.mjs").read_text(), text=True, stdout=subprocess.PIPE)
+                 input=Path(__file__).with_name("web.mjs").read_text(), text=True, stdout=subprocess.PIPE)
     return json.loads(result.stdout)
 
 
@@ -132,7 +132,17 @@ def restic(run, args, config):
     if args.operation == "save":
         if run("ps", "--quiet", stdout=subprocess.PIPE).stdout.strip():
             raise ValueError("Stop the project with down before taking a consistent backup.")
-        bind(args.state, "/state")
+        # The operator's seed is never a container input, even for offline backups.
+        # Restores use the already-provisioned access files and gateway configuration.
+        if (args.state / "secrets.json").exists():
+            for name in ("install.json", "compose.json", "users", "gateway", "authentik.yaml"):
+                source = args.state / name
+                if source.is_symlink():
+                    raise ValueError("Backup requires real state files and directories.")
+                if source.exists():
+                    bind(source, "/state/" + name)
+        else:
+            bind(args.state, "/state")
         paths = ["/state"]
         if len(config["users"]) == 1:
             bind(workspace, "/workspace")

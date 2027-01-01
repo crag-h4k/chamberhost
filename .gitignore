@@ -1,6 +1,8 @@
 .chamberhost/
+secrets.json
 workspace/
 .env*
+/envs/*.env
 __pycache__/
 *.pem
 *.key

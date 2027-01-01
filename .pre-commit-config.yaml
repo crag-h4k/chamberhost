@@ -1,0 +1,24 @@
+repos:
+  - repo: builtin
+    hooks:
+      - id: check-yaml
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-executables-have-shebangs
+      - id: check-shebang-scripts-are-executable
+      - id: detect-private-key
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+  - repo: local
+    hooks:
+      - id: ruff
+        name: Lint Python and the launcher
+        language: python
+        additional_dependencies: [ruff==0.17.8]
+        entry: ruff check --isolated --no-cache --target-version=py310
+        files: '^(chamberhost|.*\.py)$'
+      - id: shellcheck
+        name: Lint shell scripts
+        language: system
+        entry: shellcheck
+        files: '^(runtime/[^/]+|scripts/.*\.sh)$'

@@ -1,0 +1,123 @@
+# The default project has one owner. Setup renders this model for each member.
+name: chamberhost
+
+x-runtime: &runtime
+  user: "${CHAMBER_UID:-1000}:${CHAMBER_GID:-1000}"
+  init: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: {max-size: "10m", max-file: "3"}
+
+services:
+  web-owner:
+    <<: *runtime
+    extends: {file: ./envs/web.yaml, service: web}
+    image: "${COMPOSE_PROJECT_NAME:-chamberhost}-runtime:local"
+    pull_policy: never
+    build:
+      context: .
+      args:
+        OWNER_UID: "${CHAMBER_UID:-1000}"
+        OWNER_GID: "${CHAMBER_GID:-1000}"
+    env_file:
+      - {path: ./envs/web.env, required: false}
+    networks: [net-owner]
+    working_dir: "${CHAMBER_WORKDIR:-/workspace}"
+    ports: ["127.0.0.1:${CHAMBER_PORT:-3001}:3001"]
+    volumes:
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/home"
+        target: /home/node
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${CHAMBER_WORKSPACE:-./workspace}"
+        target: "${CHAMBER_WORKDIR:-/workspace}"
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/access"
+        target: /run/chamber
+        read_only: true
+        bind: {create_host_path: false}
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/health').then(r=>r.json()).then(h=>process.exit(h.isOpenCodeReady?0:1))"
+      start_period: 60s
+      interval: 10s
+      timeout: 5s
+      retries: 8
+
+  gateway:
+    <<: *runtime
+    extends: {file: ./envs/gateway.yaml, service: gateway}
+    profiles: [gateway]
+    image: eceasy/cli-proxy-api:v7.3.19@sha256:d8fb8d2d7a847696332d8abf66bd907b129174fa626d84fd1c95e587d620010a
+    env_file:
+      - {path: ./envs/gateway.env, required: false}
+    networks: [net-owner]
+    volumes:
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/gateway/auth"
+        target: /auth
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/gateway/config.yaml"
+        target: /CLIProxyAPI/config.yaml
+        read_only: true
+        bind: {create_host_path: false}
+
+  compress-owner:
+    <<: *runtime
+    extends: {file: ./envs/caveman.yaml, service: caveman}
+    profiles: [caveman-proxy]
+    image: ghcr.io/juliusbrussee/caveman-proxy:bin-v2.1.0@sha256:da293df3c6929c7b31eba580f7af74da0448e83a55a973cca86e81041877d0bb
+    env_file:
+      - {path: ./envs/caveman.env, required: false}
+      - path: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/proxy/proxy.env"
+        required: false
+    networks: [net-owner]
+    volumes:
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/proxy/proxy.yaml"
+        target: /etc/proxy.yaml
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/home/.caveman"
+        target: /data
+        bind: {create_host_path: false}
+
+  phone-owner:
+    <<: *runtime
+    extends: {file: ./envs/tailscale.yaml, service: tailscale}
+    profiles: [tailscale]
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    network_mode: service:web-owner
+    env_file:
+      - {path: ./envs/tailscale.env, required: false}
+    environment:
+      TS_HOSTNAME: "${COMPOSE_PROJECT_NAME:-chamberhost}-${CHAMBER_USER:-owner}"
+      TS_AUTHKEY: file:/run/tailnet/key
+    volumes:
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/tailnet/state"
+        target: /var/lib/tailscale
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/tailnet/serve.json"
+        target: /run/tailnet/serve.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${CHAMBER_STATE:-./.chamberhost}/users/${CHAMBER_USER:-owner}/tailnet/key"
+        target: /run/tailnet/key
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  net-owner: {}

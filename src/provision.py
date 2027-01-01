@@ -2,21 +2,21 @@
 import hashlib
 import json
 import os
-from pathlib import Path
 import platform
 import re
 import secrets
 import shutil
 import ssl
 import subprocess
+from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import urlopen
 
-ROOT = Path(__file__).resolve().parent
+from .credentials import initialize
+from .model import render
+
+ROOT = Path(__file__).resolve().parents[1]
 MODULES = ("authentik", "tailscale", "voice", "memory", "caveman", "quota", "gateway", "backup")
-GATEWAY = "eceasy/cli-proxy-api:v7.3.19@sha256:d8fb8d2d7a847696332d8abf66bd907b129174fa626d84fd1c95e587d620010a"
-TAILSCALE = "tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45"
-PROXY = "ghcr.io/juliusbrussee/caveman-proxy:bin-v2.1.0@sha256:da293df3c6929c7b31eba580f7af74da0448e83a55a973cca86e81041877d0bb"
 CAVEMAN = {
     "x86_64": ("amd64", "24339e645da66fb3580e3d9410743499845748238f01d0dc8097330fcb0f9bde"),
     "aarch64": ("arm64", "fb49b996eee5a297a674a067979931d9a28d59cbe735be2b9104e7519ef7042a"),
@@ -68,9 +68,11 @@ def validate(args):
         ssl.create_default_context(cafile=str(args.ca))
         if b"PRIVATE KEY" in args.ca.read_bytes():
             raise ValueError("Supply only public CA certificates.")
-    return dict(workspace=str(workspace), users=users, port=args.port, modules=modules,
-                host_shell=args.host_shell, memory_url=args.memory_url, gateway_model=args.gateway_model,
-                ca=str(args.ca.resolve()) if args.ca else None)
+    return {
+        "workspace": str(workspace), "users": users, "port": args.port, "modules": modules,
+        "host_shell": args.host_shell, "memory_url": args.memory_url, "gateway_model": args.gateway_model,
+        "ca": str(args.ca.resolve()) if args.ca else None,
+    }
 
 
 def write(path, contents):
@@ -79,9 +81,9 @@ def write(path, contents):
         stream.write(contents if isinstance(contents, str) else json.dumps(contents, indent=2) + "\n")
 
 
-def mount(source, target, writable=False):
+def mount(source, target):
     return {"type": "bind", "source": str(source), "target": target,
-            "read_only": not writable, "bind": {"create_host_path": False}}
+            "read_only": True, "bind": {"create_host_path": False}}
 
 
 def compose(state, config):
@@ -92,31 +94,16 @@ def compose(state, config):
     return run
 
 
-def runtime():
-    return {"restart": "unless-stopped", "init": True, "user": f"{os.getuid()}:{os.getgid()}",
-            "cap_drop": ["ALL"], "security_opt": ["no-new-privileges:true"],
-            "logging": {"driver": "json-file", "options": {"max-size": "10m", "max-file": "3"}}}
-
-
-def tailnet(base, user, project):
+def tailnet(base):
     directory = base / "tailnet"
     (directory / "state").mkdir(parents=True)
     write(directory / "serve.json", {
         "TCP": {"443": {"HTTPS": True}},
         "Web": {"${TS_CERT_DOMAIN}:443": {"Handlers": {"/": {"Proxy": "http://127.0.0.1:3001"}}}},
     })
-    return {**runtime(), "image": TAILSCALE, "network_mode": f"service:web-{user}",
-            "environment": {"TS_HOSTNAME": f"{project}-{user}", "TS_USERSPACE": "true",
-                            "TS_AUTH_ONCE": "true", "TS_AUTHKEY": "file:/run/tailnet/key",
-                            "TS_STATE_DIR": "/var/lib/tailscale", "TS_SOCKET": "/tmp/tailscaled.sock",
-                            "TS_SERVE_CONFIG": "/run/tailnet/serve.json",
-                            "TS_EXTRA_ARGS": "--accept-dns=false --accept-routes=false"},
-            "volumes": [mount(directory / "state", "/var/lib/tailscale", True),
-                        mount(directory / "serve.json", "/run/tailnet/serve.json"),
-                        mount(directory / "key", "/run/tailnet/key")]}
 
 
-def gateway(state, users, keys):
+def gateway(state, keys):
     directory = state / "gateway"
     (directory / "auth").mkdir(parents=True)
     # JSON is valid YAML. Keep upstream credentials out of instance homes.
@@ -125,15 +112,12 @@ def gateway(state, users, keys):
         "remote-management": {"allow-remote": False, "disable-control-panel": True},
         "usage-statistics-enabled": False, "logging-to-file": False, "ws-auth": True,
     })
-    return {**runtime(), "image": GATEWAY, "networks": ["net-" + u for u in users],
-            "environment": {"HOME": "/auth"},
-            "volumes": [mount(directory / "auth", "/auth", True),
-                        mount(directory / "config.yaml", "/CLIProxyAPI/config.yaml")]}
 
 
-def compressor(base, user, gateway_key):
+def compressor(base, credentials):
     directory = base / "proxy"
-    inbound = secrets.token_urlsafe(32)
+    inbound = credentials["proxy_token"]
+    gateway_key = credentials["gateway_key"]
     write(base / "access/gateway-key", inbound)
     write(directory / "proxy.env", f"CAVEMAN_AUTH_TOKEN={inbound}\nGATEWAY_KEY={gateway_key}\n")
     write(directory / "proxy.yaml", {"compat": {"gateway": {
@@ -141,26 +125,17 @@ def compressor(base, user, gateway_key):
     }}})
     recovery = base / "home/.caveman"
     recovery.mkdir()
-    return {**runtime(), "image": PROXY, "networks": ["net-" + user],
-            "env_file": [str(directory / "proxy.env")],
-            "environment": {"CAVEMAN_LISTEN": "0.0.0.0:8787", "CAVEMAN_HOME": "/data",
-                            "CAVEMAN_CONFIG": "/etc/proxy.yaml", "CAVEMAN_CCR_DB": "/data/ccr.db",
-                            "CAVEMAN_MODE": "compress", "CAVEMAN_RECOVERY": "mcp",
-                            "CAVE_SSRF_ALLOWLIST": "gateway", "DO_NOT_TRACK": "1"},
-            "volumes": [mount(directory / "proxy.yaml", "/etc/proxy.yaml"), mount(recovery, "/data", True)]}
 
 
-def instance(base, workspace, config, index, keys):
+def instance(base, service, config, user, credentials):
     home = base / "home"
     access = base / "access"
     modules = config["modules"]
-    user = config["users"][index]
-    for password in ("ui-password", "server-password"):
-        write(access / password, secrets.token_urlsafe(32) + "\n")
-    env = {}
-    workdir = str(workspace) if config["host_shell"] else "/workspace"
-    volumes = [mount(home, "/home/node", True), mount(workspace, workdir, True),
-               mount(access, "/run/chamber")]
+    write(access / "ui-password", credentials["ui_password"] + "\n")
+    write(access / "server-password", credentials["server_password"] + "\n")
+    env = service.setdefault("environment", {})
+    workdir = service["working_dir"]
+    volumes = service["volumes"]
     if config["ca"]:
         volumes.append(mount(base / "trust.pem", "/run/trust.pem"))
         shutil.copyfile(config["ca"], base / "trust.pem")
@@ -168,6 +143,7 @@ def instance(base, workspace, config, index, keys):
     if config["host_shell"]:
         (base / "ssh").mkdir()
         volumes.append(mount(base / "ssh", "/run/ssh"))
+        service.setdefault("extra_hosts", []).append("host.docker.internal:host-gateway")
         env.update(CHAMBER_SSH_TARGET=config["host_shell"], CHAMBER_WORKSPACE=workdir,
                    SHELL="/usr/local/bin/host-shell",
                    OPENCHAMBER_TERMINAL_SHELL="/usr/local/bin/host-shell")
@@ -183,12 +159,11 @@ def instance(base, workspace, config, index, keys):
     if mcp:
         code["mcp"] = {"servers": mcp}
     if "gateway" in modules:
-        keys.append(secrets.token_urlsafe(32))
         if "caveman" in modules:
             endpoint = f"http://compress-{user}:8787/compat/gateway/v1"
         else:
             endpoint = "http://gateway:8317/v1"
-            write(access / "gateway-key", keys[-1])
+            write(access / "gateway-key", credentials["gateway_key"])
         model = config["gateway_model"]
         code["providers"] = {"gateway": {
             "name": "Shared gateway", "package": "@ai-sdk/openai-compatible",
@@ -200,51 +175,28 @@ def instance(base, workspace, config, index, keys):
     if "voice" in modules:
         settings.update(dictationEnabled=True, dictationAutoSend=False, sttProvider="local")
     write(home / ".config/openchamber/settings.json", settings)
-    service = {
-        **runtime(), "image": config["project"] + "-runtime:local", "pull_policy": "never",
-        "working_dir": workdir, "volumes": volumes, "environment": env, "networks": ["net-" + user],
-        "ports": [f"127.0.0.1:{config['port'] + index}:3001"],
-        "healthcheck": {
-            "test": ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/health')"
-                     ".then(r=>r.json()).then(h=>process.exit(h.isOpenCodeReady?0:1))"],
-            "start_period": "60s", "interval": "10s", "timeout": "5s", "retries": 8,
-        },
-    }
-    if index == 0:
-        service["build"] = {"context": str(ROOT), "args": {
-            "OWNER_UID": str(os.getuid()), "OWNER_GID": str(os.getgid()),
-        }}
-    if config["host_shell"]:
-        service["extra_hosts"] = ["host.docker.internal:host-gateway"]
-    return service
 
 
 def create(state, config):
-    # Exclusive creation is the lock. Never regenerate an existing installation's keys.
-    if state.exists():
-        raise ValueError("State directory already exists. Use its existing configuration or a new --state.")
-    state.mkdir(parents=True)
-    config["project"] = "chamberhost-" + secrets.token_hex(5)
     users = config["users"]
-    services = {}
-    networks = {}
-    keys = []
-    for index, user in enumerate(users):
+    config["project"] = "chamberhost-" + secrets.token_hex(5)
+    model = render(ROOT, state, config)
+    credentials = initialize(state, users, config["modules"])
+    for user in users:
         base = state / "users" / user
         workspace = Path(config["workspace"])
         if len(users) > 1:
             workspace /= user
         workspace.mkdir(parents=True, exist_ok=True)
-        networks["net-" + user] = {}
-        services["web-" + user] = instance(base, workspace, config, index, keys)
+        instance(base, model["services"]["web-" + user], config, user, credentials[user])
         if "tailscale" in config["modules"]:
-            services["phone-" + user] = tailnet(base, user, config["project"])
-        if keys and "caveman" in config["modules"]:
-            services["compress-" + user] = compressor(base, user, keys[-1])
-    if keys:
-        services["gateway"] = gateway(state, users, keys)
+            tailnet(base)
+        if "proxy_token" in credentials[user]:
+            compressor(base, credentials[user])
+    if "gateway" in config["modules"]:
+        gateway(state, [credentials[u]["gateway_key"] for u in users])
     write(state / "install.json", config)
-    write(state / "compose.json", {"name": config["project"], "services": services, "networks": networks})
+    write(state / "compose.json", model)
     compose(state, config)("config", "--quiet")
 
 

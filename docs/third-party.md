@@ -1,13 +1,13 @@
 # Software chamberhost uses
 
-The [MIT license](LICENSE) applies to the original scripts, deployment definitions,
+The [MIT license](../LICENSE) applies to the original scripts, deployment definitions,
 tests and documentation in `crag-h4k/chamberhost`. This tree contains no upstream
 source distribution, container image, voice model, executable, provider account or
 prebuilt database. Installation fetches software directly from its publishers.
 
 ## Runtime
 
-The Dockerfile uses the official [Node 24.21.0](https://github.com/nodejs/node/blob/v24.21.0/LICENSE)
+The [Dockerfile](../Dockerfile) uses the official [Node 24.21.0](https://github.com/nodejs/node/blob/v24.21.0/LICENSE)
 Debian trixie image, pinned by digest. Node includes third-party notices. The
 distribution packages have individual terms under `/usr/share/doc/*/copyright`.
 The two npm package versions are exact; transitive dependency versions and
@@ -59,7 +59,7 @@ SOFTWARE.
 * [Caveman bin-v2.1.0](https://github.com/JuliusBrussee/caveman/blob/bin-v2.1.0/LICENSING.md)
   covers this proxy and [MCP binary](https://github.com/JuliusBrussee/caveman/blob/bin-v2.1.0/mcp/BINARY_LICENSE.md)
   under Apache-2.0. See the release's [NOTICE](https://github.com/JuliusBrussee/caveman/blob/bin-v2.1.0/NOTICE).
-  The Linux SHA-256 values in `provision.py` come from that release's asset
+  The Linux SHA-256 values in [provision.py](../src/provision.py) come from that release's asset
   digests. Check the terms again before substituting older artifacts.
 * [restic 0.19.1](https://github.com/restic/restic/blob/v0.19.1/LICENSE) is BSD-2-Clause.
 * The Authentik blueprint targets an existing proxy provider installation.
