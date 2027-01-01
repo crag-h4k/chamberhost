@@ -4,15 +4,17 @@
 
 [compose.yaml](../compose.yaml) is the service definition for the installer and
 for a raw, single-owner deployment. Before setup, run `docker compose config -q`
-for the base or `docker compose --profile '*' config -q` for everything. To read
-the expanded model without resolving private env files, use
-`docker compose --profile '*' config --no-env-resolution`.
+for the base or `docker compose --profile '*' config -q` for everything. To inspect
+the merged YAML without expanding variables or resolving private env files, use
+`docker compose --profile '*' config --no-interpolate --no-env-resolution`.
 
 Compose loads each service's public `environment` from its `extends` fragment.
-`setup` calls Compose on that YAML once per member. It passes the operator
+`setup` asks Compose to parse the YAML once without expanding variables. It
+keeps env-file paths separate while Compose renders each member, then restores
+the references in the saved model. This avoids embedding env-file contents on
+versions such as Compose 2.38.2. The installer passes the operator
 UID/GID, state path, member, workspace, working directory, port and unique project
-name. It uses `--env-file /dev/null` to skip implicit `.env` interpolation and
-`--no-env-resolution` to keep service env files as references. It then assigns
+name. It uses `--env-file /dev/null` to skip implicit `.env` interpolation. It assigns
 per-member names and networks, connects a shared gateway to the selected networks,
 adds requested CA, MCP and SSH mounts, and writes the resulting `compose.json`.
 `up`, `down`, `build`, `check` and `status` use that saved model. Earlier
@@ -46,8 +48,9 @@ settings absent from the YAML, for example `TZ=UTC`. Compose reads these
 files when resolving the saved project, including on `check` and `up`.
 An `up` that recreates the container applies changes to every instance of
 that service type. The private per-user proxy file loads last among its
-env files. Keep credentials out of both public and local settings. Plain
-`config` without `--no-env-resolution` can display resolved credentials.
+env files. Keep credentials out of both public and local settings. For
+validation use `config -q`; `--no-env-resolution` alone can still print
+resolved credentials on older Compose versions.
 
 ### Raw Compose
 

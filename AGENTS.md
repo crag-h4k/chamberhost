@@ -12,7 +12,7 @@ build context limited to the Dockerfile and the three `runtime/` scripts.
   submit prompts. Verify shared sessions, persistence and household isolation.
 * Keep defaults nonsecret. Never commit or print a private `secrets.json`, local
   overrides, resolved credentials, workspaces, snapshots or installation state.
-  Inspect topology with `docker compose --profile '*' config --no-env-resolution`.
+  Inspect topology with `docker compose --profile '*' config --no-interpolate --no-env-resolution`.
 * Preserve loopback publishing, per-user mounts and networks, and opt-in SSH.
   Keep raw Compose, plain setup and Gum consistent. Document changed paths or
   version checks in `docs/` and keep upstream notices current.

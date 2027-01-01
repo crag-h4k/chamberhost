@@ -5,7 +5,23 @@ import subprocess
 from pathlib import Path
 
 
-def member_model(root, state, config, index):
+def compose_config(root, project, *, template=None, env=None):
+    source = str(root / "compose.yaml") if template is None else "-"
+    command = [
+        "docker", "compose", "--env-file", "/dev/null", "--profile", "*",
+        "--project-directory", str(root), "-p", project, "-f", source,
+        "config", "--no-env-resolution", "--format", "json",
+    ]
+    if template is None:
+        command.extend(["--no-interpolate", "--no-path-resolution"])
+    result = subprocess.run(command, input=template, env=env, capture_output=True, text=True, check=False)
+    if result.returncode:
+        raise ValueError("Cannot render compose.yaml. Check docker compose --profile '*' config -q "
+                         "and support for config --no-env-resolution.")
+    return json.loads(result.stdout)
+
+
+def member_model(root, state, config, index, template):
     user = config["users"][index]
     workspace = Path(config["workspace"])
     if len(config["users"]) > 1:
@@ -15,18 +31,12 @@ def member_model(root, state, config, index):
                CHAMBER_STATE=str(state), CHAMBER_USER=user, CHAMBER_PORT=port,
                CHAMBER_WORKSPACE=str(workspace), COMPOSE_PROJECT_NAME=config["project"],
                CHAMBER_WORKDIR=str(workspace) if config["host_shell"] else "/workspace")
-    # Keep env_file references: interpolating the proxy keys into compose.json would
-    # copy private data into a file intended for inspecting the service topology.
-    result = subprocess.run([
-        "docker", "compose", "--env-file", "/dev/null", "--profile", "*",
-        "-p", config["project"], "-f", str(root / "compose.yaml"),
-        "config", "--no-env-resolution", "--format", "json",
-    ], env=env, capture_output=True, text=True, check=False)
-    if result.returncode:
-        raise ValueError("Cannot render compose.yaml. Check docker compose --profile '*' config -q "
-                         "and support for config --no-env-resolution.")
-    model = json.loads(result.stdout)
+    model = compose_config(root, config["project"], template=template, env=env)
     services = model["services"]
+    for name, entries in model.pop("x-chamberhost-env-files").items():
+        for entry in entries:
+            entry["path"] = str(root / entry["path"])
+        services[name]["env_file"] = entries
     if set(services) != {"web-owner", "phone-owner", "compress-owner", "gateway"}:
         raise ValueError("Preserve the four service names in compose.yaml.")
     web = services["web-owner"]
@@ -44,12 +54,20 @@ def member_model(root, state, config, index):
 
 
 def render(root, state, config):
+    # Compose 2.38 resolves and drops env_file despite --no-env-resolution.
+    # Parse unexpanded YAML first. An extension keeps paths interpolatable
+    # without letting Compose load file contents into the saved service model.
+    raw = compose_config(root, config["project"])
+    raw["x-chamberhost-env-files"] = {
+        name: service.pop("env_file") for name, service in raw["services"].items() if "env_file" in service
+    }
+    template = json.dumps(raw)
     users = config["users"]
     modules = config["modules"]
     services = {}
     networks = {}
     for index, user in enumerate(users):
-        model = member_model(root, state, config, index)
+        model = member_model(root, state, config, index, template)
         source = model["services"]
         network = model["networks"]["net-owner"]
         network.pop("name", None)  # Compose supplies a project-scoped name at startup.
