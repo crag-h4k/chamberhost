@@ -1,0 +1,8 @@
+.chamberhost/
+workspace/
+.env*
+__pycache__/
+*.pem
+*.key
+*.crt
+*.log

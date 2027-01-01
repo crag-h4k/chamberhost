@@ -1,0 +1,31 @@
+#!/bin/bash
+set -eu
+target=${CHAMBER_SSH_TARGET:?SSH is not enabled}
+workspace=${CHAMBER_WORKSPACE:?No workspace configured}
+opts=(-F /dev/null -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+      -o UserKnownHostsFile=/run/ssh/known_hosts -i /run/ssh/identity)
+
+# OpenSSH passes a single command string through the account's login shell.
+quote() { printf "'%s'" "${1//\'/\'\\\'\'}"; }
+
+IFS= read -r -d '' cwd < <(realpath -ze -- .)
+if [[ $workspace != /* || $workspace == / || $cwd == *$'\n'* ||
+      ($cwd != "$workspace" && $cwd != "$workspace/"*) ]]; then
+    echo 'Host shell requires a working directory inside the mounted workspace.' >&2
+    exit 125
+fi
+identity=$(stat -Lc '%d:%i' -- .)
+path=$(quote "$cwd")
+# Matching strings alone would allow a replaced checkout, stale mount or symlink.
+remote="CDPATH=; cd -P $path && [ \"\$(pwd -P)\" = $path ] &&
+    [ \"\$(stat -Lc '%d:%i' -- .)\" = '$identity' ] ||
+    { echo 'Host workspace does not match the mounted directory.' >&2; exit 125; }
+    exec env -u BASH_ENV -u ENV /bin/bash --noprofile --norc"
+if [[ $# == 0 || ($# == 1 && ($1 == -l || $1 == --login)) ]]; then
+    exec ssh -tt "${opts[@]}" "$target" "$remote -il"
+elif [[ $# == 2 && $1 =~ ^-(l|i|il|li)?c$ ]]; then
+    exec ssh -T "${opts[@]}" "$target" "$remote -c $(quote "$2")"
+else
+    echo 'Expected a login shell or -c command' >&2
+    exit 2
+fi

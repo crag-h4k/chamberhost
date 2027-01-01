@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+OPENCODE_PASSWORD=$(cat /run/chamber/server-password)
+: "${OPENCODE_PASSWORD:?empty server password}"
+export OPENCODE_PASSWORD
+exec opencode2 "$@" --server "http://127.0.0.1:$OPENCODE_PORT"

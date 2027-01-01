@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+umask 077
+OPENCHAMBER_UI_PASSWORD=$(cat /run/chamber/ui-password)
+OPENCODE_SERVER_PASSWORD=$(cat /run/chamber/server-password)
+: "${OPENCHAMBER_UI_PASSWORD:?empty UI password}" "${OPENCODE_SERVER_PASSWORD:?empty server password}"
+export OPENCHAMBER_UI_PASSWORD OPENCODE_SERVER_PASSWORD
+if [ -n "${NODE_EXTRA_CA_CERTS:-}" ]; then
+    SSL_CERT_FILE="$HOME/.config/chamber-ca-bundle.pem"
+    cat /etc/ssl/certs/ca-certificates.crt "$NODE_EXTRA_CA_CERTS" >"$SSL_CERT_FILE"
+    export SSL_CERT_FILE GIT_SSL_CAINFO="$SSL_CERT_FILE" REQUESTS_CA_BUNDLE="$SSL_CERT_FILE"
+fi
+exec "$@"
