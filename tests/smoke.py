@@ -2,7 +2,6 @@
 import http.cookiejar
 import json
 import os
-from pathlib import Path
 import secrets
 import shutil
 import socket
@@ -11,6 +10,7 @@ import sys
 import tempfile
 import urllib.error
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,6 +68,13 @@ def exercise(household):
     try:
         extras = ["--users", "owner,guest", "--modules", "voice,caveman,gateway,authentik,quota,backup",
                   "--gateway-model", "smoke"] if household else []
+        if household:
+            state.mkdir(mode=0o700)
+            seed = {"users": {"owner": {"ui_password": secrets.token_urlsafe(32),
+                                       "server_password": secrets.token_urlsafe(32)}}}
+            bundle = state / "secrets.json"
+            bundle.write_text(json.dumps(seed))
+            bundle.chmod(0o600)
         run("setup", "--port", str(port), *extras)
         model = json.loads((state / "compose.json").read_text())
         image = model["services"]["web-owner"]["image"]
@@ -86,6 +93,8 @@ def exercise(household):
         marker = secrets.token_hex()
         compose("exec", "-T", "web-owner", "sh", "-c", 'echo "$1" > /workspace/proof', "sh", marker)
         if household:
+            assert (access / "ui-password").read_text().strip() == seed["users"]["owner"]["ui_password"]
+            assert (access / "server-password").read_text().strip() == seed["users"]["owner"]["server_password"]
             guest = state / "users/guest/access"
             for key in ("ui-password", "server-password", "gateway-key"):
                 assert (access / key).read_bytes() != (guest / key).read_bytes()
@@ -116,6 +125,7 @@ def exercise(household):
                 run("backup", action, "--repository", "repo", "--password-file", str(password), *flags)
             assert (root / "restored/workspace/owner/proof").read_text().strip() == marker
             assert (root / "restored/state/users/owner/access/ui-password").read_bytes() == (access / "ui-password").read_bytes()
+            assert not (root / "restored/state/secrets.json").exists()
         compose("up", "--detach", "--wait", "--wait-timeout", "180", "--no-build")
         assert browser(port, access / "ui-password")("/api/session/" + session)["data"]["id"] == session
         assert compose("exec", "-T", "web-owner", "cat", "/workspace/proof").strip() == marker
@@ -123,7 +133,7 @@ def exercise(household):
     finally:
         if image:
             run("down")
-            if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
+            if subprocess.run(["docker", "image", "inspect", image], capture_output=True, check=False).returncode == 0:
                 subprocess.run(["docker", "image", "rm", image], check=True)
         shutil.rmtree(root)
 

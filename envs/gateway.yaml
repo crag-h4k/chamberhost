@@ -1,0 +1,5 @@
+services:
+  gateway:
+    environment:
+      # CLIProxyAPI runs as the workspace owner. Its writable home is the auth mount.
+      HOME: /auth

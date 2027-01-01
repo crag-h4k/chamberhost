@@ -1,0 +1,11 @@
+services:
+  caveman:
+    environment:
+      CAVEMAN_LISTEN: "0.0.0.0:8787"
+      CAVEMAN_HOME: /data
+      CAVEMAN_CONFIG: /etc/proxy.yaml
+      CAVEMAN_CCR_DB: /data/ccr.db
+      CAVEMAN_MODE: "${CHAMBER_CAVEMAN_MODE:-compress}"
+      CAVEMAN_RECOVERY: mcp
+      CAVE_SSRF_ALLOWLIST: gateway
+      DO_NOT_TRACK: "1"

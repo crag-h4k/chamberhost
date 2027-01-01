@@ -11,8 +11,8 @@ start. Sending a prompt requires a provider you configure.
 
 ## Install
 
-Use a non-root account with access to a local Docker Engine and Docker Compose
-v2.24 or newer, Python 3.10+ and internet access for the build. Linux x86-64 is
+Use a non-root account with a local Docker Engine, Docker Compose v2.24+
+with `config --no-env-resolution`, Python 3.10+ and internet access for the build. Linux x86-64 is
 the tested platform. Run commands from this directory. Keep the source and
 private state outside any workspace you give to the agent.
 
@@ -21,6 +21,7 @@ Clone the repository and run plain setup without a terminal:
 ```sh
 git clone https://github.com/crag-h4k/chamberhost.git
 cd chamberhost
+docker compose config -q
 ./chamberhost setup
 ./chamberhost check
 ./chamberhost up
@@ -33,11 +34,12 @@ mark items with Space, then press Enter. Host SSH is a separate decision with
 a default-no confirmation. Ctrl-C or declining the final prompt exits before
 writing files. If Gum or a terminal is unavailable, use plain setup.
 
-Both paths validate the same choices and generate the same Compose model,
+Both paths read [compose.yaml](compose.yaml) and generate the same Compose model,
 apart from fresh credentials, project ID and installation-specific paths.
-Setup writes a private `.chamberhost/compose.json` (Compose accepts JSON) and
-prints the location of each UI password file. It refuses to replace existing
-state. `up` builds the pinned runtime and waits for OpenCode readiness.
+Setup writes private `.chamberhost/compose.json` and `.chamberhost/secrets.json`
+files and prints the location of each UI password file. It refuses to replace
+an existing installation. `up` builds the pinned runtime and waits for OpenCode
+readiness.
 
 1. Open <http://127.0.0.1:3001> on the Docker host. Use the password in
    `.chamberhost/users/owner/access/ui-password`. From another computer, use
@@ -55,6 +57,23 @@ to `setup`. To keep generated files elsewhere, put `--state /path/to/state`
 **before** the subcommand on every invocation. Use absolute paths in automation.
 `./chamberhost status` shows health and ports. `./chamberhost down` removes
 the project's containers and networks; `up` reuses the homes and workspaces.
+
+## Customize before setup
+
+Read or edit [compose.yaml](compose.yaml) before installing. Check all four
+service definitions with `docker compose --profile '*' config -q`. This works
+without credentials. `setup` supplies the private files, project ID, workspace
+paths and selected services. Use `./chamberhost up` to start that installation.
+
+The public service settings live in [`envs/*.yaml`](envs/). Compose loads
+them with `extends`. Edit the fragments before setup or set the documented
+interpolation variables. Optional local files can add settings not defined
+in YAML.
+
+For operator-supplied credentials, start from [secrets.example.json](secrets.example.json).
+The private seed goes in the selected state directory, never in `compose.yaml`.
+See [Compose customization and credential handling](docs/operations.md#compose-and-environment-files)
+for per-service `envs/` paths, raw Compose prerequisites and partial seeds.
 
 ## Household
 
@@ -85,4 +104,20 @@ PEM CA certificate to web and OpenCode trust. No CA is required by default.
 
 * [Modules: prerequisites, access boundaries and checks](docs/modules.md)
 * [Persistence, tests, upgrades, backup, restore and migration](docs/operations.md)
-* [MIT license](LICENSE) and [upstream notices and pins](THIRD_PARTY.md)
+* [MIT license](LICENSE) and [upstream notices and pins](docs/third-party.md)
+
+## Checks
+
+Run `scripts/check.sh` for the same lint and lightweight tests as CI.
+Use `scripts/check-opencode-version.sh --offline` to compare a running
+installation with the Dockerfile pins. Omit `--offline` to check npm latest
+too. See [requirements and exit codes](docs/operations.md#verification).
+
+## Repository layout
+
+`./chamberhost` starts the CLI in [`src/`](src/), alongside the installer
+and integration helpers. [compose.yaml](compose.yaml) defines the services.
+The root [Dockerfile](Dockerfile) copies only the
+container scripts in [`runtime/`](runtime/). See [`scripts/`](scripts/) for
+maintenance checks, [`docs/`](docs/) for operator guides and [`tests/`](tests/)
+for the setup and Docker tests.

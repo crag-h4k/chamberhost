@@ -2,12 +2,12 @@ import contextlib
 import io
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 try:
@@ -17,7 +17,7 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-import integrations
+from src import integrations
 
 
 class Setup(unittest.TestCase):
@@ -28,7 +28,7 @@ class Setup(unittest.TestCase):
 
     def setup(self, name, *flags, env=None, success=True):
         cmd = [sys.executable, str(ROOT / "chamberhost"), "--state", name, "setup", *flags]
-        p = subprocess.run(cmd, cwd=self.root, env=env, stdin=subprocess.DEVNULL, capture_output=True)
+        p = subprocess.run(cmd, cwd=self.root, env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False)
         self.assertEqual(p.returncode == 0, success, p.stderr.decode())
         return p
 
@@ -38,7 +38,11 @@ class Setup(unittest.TestCase):
         services = json.loads((state / "compose.json").read_text())["services"]
         self.assertEqual(list(services), ["web-owner"])
         app = services["web-owner"]
-        self.assertEqual(app["ports"], ["127.0.0.1:3001:3001"])
+        self.assertEqual(Path(app["build"]["context"]), ROOT)
+        workspace = next(v for v in app["volumes"] if v["target"] == "/workspace")
+        self.assertEqual(Path(workspace["source"]), self.root / "workspace")
+        port, = app["ports"]
+        self.assertEqual((port["host_ip"], str(port["published"]), port["target"]), ("127.0.0.1", "3001", 3001))
         self.assertEqual({v["target"] for v in app["volumes"]}, {"/workspace", "/home/node", "/run/chamber"})
         self.assertNotIn("CHAMBER_SSH_TARGET", app["environment"])
         key = state / "users/owner/access/ui-password"

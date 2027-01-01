@@ -1,10 +1,10 @@
 """Exercise the complete SSH command string via a local fixture, never an SSH daemon."""
 import json
 import os
-from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -48,7 +48,7 @@ exec /bin/sh -c "$2"
 
     def invoke(self, cwd, *args, login=False, change=""):
         script = 'printf "%s" "$PWD" > "shell proof"\nexit\n' if login else ""
-        return subprocess.run([str(ROOT / "runtime/host-shell"), *args], cwd=cwd,
+        return subprocess.run([str(ROOT / "runtime/host-shell"), *args], cwd=cwd, check=False,
                               env={**self.env, "EXPECTED_TTY": "-tt" if login else "-T", "CHANGE": change},
                               input=script, capture_output=True, text=True, timeout=10)
 

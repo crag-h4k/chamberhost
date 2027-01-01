@@ -1,0 +1,7 @@
+services:
+  web:
+    environment:
+      OPENCHAMBER_RELAY_HOST: "off"
+      OPENCHAMBER_OPENCODE_HOSTNAME: "127.0.0.1"
+      # The web server and the in-container CLI use the same private port.
+      OPENCODE_PORT: "${CHAMBER_OPENCODE_PORT:-4096}"
